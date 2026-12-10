@@ -33,6 +33,31 @@ import Logging
 private let logger = Logger(label: "com.apple.security.swifttls.SessionKeyManager")
 #endif
 
+// Formats a key line: `<LABEL> <client_random-hex> <secret-hex>`, newline-terminated.
+// Availability due to `CryptoKit`'s `SymmetricKey`
+@available(macOS 10.15, iOS 13, tvOS 13, watchOS 6, *)
+func keyLogLine(label: String, clientRandom: [UInt8], secret: SymmetricKey) -> [UInt8] {
+    let secretBytes = secret.withUnsafeBytes { Array($0) }
+    var out = [UInt8]()
+    out.reserveCapacity(label.utf8.count + (clientRandom.count + secretBytes.count) * 2 + 3)
+    out.append(contentsOf: label.utf8)
+    out.append(UInt8(ascii: " "))
+    appendHex(clientRandom, to: &out)
+    out.append(UInt8(ascii: " "))
+    appendHex(secretBytes, to: &out)
+    out.append(UInt8(ascii: "\n"))
+    return out
+}
+
+private let hexDigits = Array("0123456789abcdef".utf8)
+
+private func appendHex(_ bytes: [UInt8], to out: inout [UInt8]) {
+    for b in bytes {
+        out.append(hexDigits[Int(b >> 4)])
+        out.append(hexDigits[Int(b & 0x0F)])
+    }
+}
+
 // Wrapper around SessionKeyManager that only exposes functions a client should
 // need to call to help avoid invalid transitions.
 // Availability due to `RawSpan`
@@ -40,8 +65,8 @@ private let logger = Logger(label: "com.apple.security.swifttls.SessionKeyManage
 struct ClientSessionKeyManager<HF: HashFunction> {
     private var sessionKeyManager: SessionKeyManager<HF>
 
-    init() {
-        self.sessionKeyManager = SessionKeyManager()
+    init(keyLogCallback: SwiftTLSKeyLogCallback? = nil) {
+        self.sessionKeyManager = SessionKeyManager(keyLogCallback: keyLogCallback)
     }
 
     // Common with server wrappers
@@ -142,8 +167,8 @@ struct ClientSessionKeyManager<HF: HashFunction> {
 struct ServerSessionKeyManager<HF: HashFunction> {
     private var sessionKeyManager: SessionKeyManager<HF>
 
-    init() {
-        self.sessionKeyManager = SessionKeyManager()
+    init(keyLogCallback: SwiftTLSKeyLogCallback? = nil) {
+        self.sessionKeyManager = SessionKeyManager(keyLogCallback: keyLogCallback)
     }
 
     // Common with client wrappers
@@ -208,8 +233,8 @@ struct ServerSessionKeyManager<HF: HashFunction> {
     }
 
     // Server specific functions
-    mutating func postClientHello(clientHelloBytes: ByteBuffer, negotiatedPSK: GeneralEPSK?, binderValue: ByteBuffer?, bindersArrayLength: Int?, useRawEPSKs: Bool) throws(TLSError) {
-        try sessionKeyManager.postClientHello(clientHelloBytes, negotiatedPSK, binderValue, bindersArrayLength, useRawEPSKs)
+    mutating func postClientHello(clientHelloBytes: ByteBuffer, clientRandom: Random, negotiatedPSK: GeneralEPSK?, binderValue: ByteBuffer?, bindersArrayLength: Int?, useRawEPSKs: Bool) throws(TLSError) {
+        try sessionKeyManager.postClientHello(clientHelloBytes, clientRandom, negotiatedPSK, binderValue, bindersArrayLength, useRawEPSKs)
     }
 
     mutating func sendingServerHello(serverHello: ServerHello, ecdheSecret: SymmetricKey, pskFailed: Bool) throws(TLSError) -> ByteBuffer {
@@ -233,6 +258,24 @@ fileprivate struct SessionKeyManager<HF: HashFunction> {
 
     /// The running state of the key manager.
     private var state: State
+
+    // The ClientHello random, which keys each logged line.
+    private var clientRandomBytes: [UInt8]? = nil
+
+    // Receives key lines, when the caller supplied one.
+    private let keyLogCallback: SwiftTLSKeyLogCallback?
+
+    private func emitKeyLog(_ label: String, _ secret: SymmetricKey?) {
+        guard let keyLogCallback, let secret, let clientRandomBytes else { return }
+        keyLogCallback(keyLogLine(label: label, clientRandom: clientRandomBytes, secret: secret))
+    }
+
+    // The ClientHello random in wire order.
+    private static func bytes(of random: Random) -> [UInt8] {
+        var buffer = ByteBuffer()
+        buffer.writeRandom(random)
+        return Array(buffer.readableBytesView)
+    }
 
     /// This is the binder key secret.
     var binderKey: SymmetricKey? {
@@ -334,26 +377,41 @@ fileprivate struct SessionKeyManager<HF: HashFunction> {
         }
     }
 
-    init() {
+    init(keyLogCallback: SwiftTLSKeyLogCallback? = nil) {
         self.state = .idle
+        self.keyLogCallback = keyLogCallback
     }
 
     mutating func sendingClientHello(_ clientHello: inout ClientHello, _ sessionToResume: SessionTicket?, _ epsks: [GeneralEPSK], _ useRawEPSKs: Bool, _ currentTime: Date?) throws(TLSError) -> ByteBuffer {
         switch self.state {
         case .idle:
+            if keyLogCallback != nil {
+                self.clientRandomBytes = Self.bytes(of: clientHello.random)
+            }
             let (state, clientHelloBytes) = State.EarlySecret.create(clientHello: &clientHello, sessionToResume: sessionToResume, epsks: epsks, useRawEPSKs: useRawEPSKs, currentTime: currentTime)
             self.state = .earlySecret(state)
+            // Without a PSK the early secret derives from zeros and is not worth logging.
+            if sessionToResume != nil || !epsks.isEmpty {
+                emitKeyLog("CLIENT_EARLY_TRAFFIC_SECRET", state.clientEarlyTrafficSecret)
+            }
             return clientHelloBytes
         case .earlySecret, .handshakeSecret, .masterSecret, .allSecrets:
             throw TLSError.handshakeError
         }
     }
 
-    mutating func postClientHello(_ clientHelloBytes: ByteBuffer, _ negotiatedPSK: GeneralEPSK?, _ binderValue: ByteBuffer?, _ bindersArrayLength: Int?, _ useRawEPSKs: Bool) throws(TLSError) {
+    mutating func postClientHello(_ clientHelloBytes: ByteBuffer, _ clientRandom: Random, _ negotiatedPSK: GeneralEPSK?, _ binderValue: ByteBuffer?, _ bindersArrayLength: Int?, _ useRawEPSKs: Bool) throws(TLSError) {
         switch self.state {
         case .idle:
+            if keyLogCallback != nil {
+                self.clientRandomBytes = Self.bytes(of: clientRandom)
+            }
             let state = try State.EarlySecret.serverCreate(clientHelloBytes: clientHelloBytes, negotiatedPSK: negotiatedPSK, useRawEPSKs: useRawEPSKs, binderValue: binderValue, bindersArrayLength: bindersArrayLength)
             self.state = .earlySecret(state)
+            // Only logged when a PSK was negotiated.
+            if negotiatedPSK != nil {
+                emitKeyLog("CLIENT_EARLY_TRAFFIC_SECRET", state.clientEarlyTrafficSecret)
+            }
         case .earlySecret, .handshakeSecret, .masterSecret, .allSecrets:
             throw TLSError.handshakeError
         }
@@ -367,6 +425,8 @@ fileprivate struct SessionKeyManager<HF: HashFunction> {
             let secret = State.HandshakeSecret(earlySecret: earlySecret, ecdheSecret: ecdheSecret, serverHelloBytes: serverHelloBytes, pskFailed: pskFailed)
             let handshakeSecret: State = .handshakeSecret(secret)
             self.state = handshakeSecret
+            emitKeyLog("CLIENT_HANDSHAKE_TRAFFIC_SECRET", secret.clientHandshakeTrafficSecret)
+            emitKeyLog("SERVER_HANDSHAKE_TRAFFIC_SECRET", secret.serverHandshakeTrafficSecret)
             return serverHelloBytes
         case .idle, .handshakeSecret, .masterSecret, .allSecrets:
             throw TLSError.handshakeError
@@ -376,10 +436,13 @@ fileprivate struct SessionKeyManager<HF: HashFunction> {
     mutating func postServerHello(_ ecdheSecret: SymmetricKey, _ serverHelloBytes: ByteBuffer, pskFailed: Bool = false) throws(TLSError) {
         switch self.state {
         case .earlySecret(let earlySecret):
-            self.state = .handshakeSecret(State.HandshakeSecret(earlySecret: earlySecret,
-                                                                ecdheSecret: ecdheSecret,
-                                                                serverHelloBytes: serverHelloBytes,
-                                                                pskFailed: pskFailed))
+            let secret = State.HandshakeSecret(earlySecret: earlySecret,
+                                               ecdheSecret: ecdheSecret,
+                                               serverHelloBytes: serverHelloBytes,
+                                               pskFailed: pskFailed)
+            self.state = .handshakeSecret(secret)
+            emitKeyLog("CLIENT_HANDSHAKE_TRAFFIC_SECRET", secret.clientHandshakeTrafficSecret)
+            emitKeyLog("SERVER_HANDSHAKE_TRAFFIC_SECRET", secret.serverHandshakeTrafficSecret)
         case .idle, .handshakeSecret, .masterSecret, .allSecrets:
             logger.logInvalidStateTransition(stateName: self.state.logDescription, event: "postServerHello")
             throw TLSError.handshakeError
@@ -391,7 +454,10 @@ fileprivate struct SessionKeyManager<HF: HashFunction> {
         case .handshakeSecret(let handshakeSecret):
             var serverFinishBytes = ByteBuffer()
             serverFinishBytes.writeHandshakeMessage(serverFinishedMessage)
-            self.state = .masterSecret(State.MasterSecret(handshakeSecret: handshakeSecret, serverFinishedBytes: serverFinishBytes))
+            let master = State.MasterSecret(handshakeSecret: handshakeSecret, serverFinishedBytes: serverFinishBytes)
+            self.state = .masterSecret(master)
+            emitKeyLog("CLIENT_TRAFFIC_SECRET_0", master.clientApplicationTrafficSecret)
+            emitKeyLog("SERVER_TRAFFIC_SECRET_0", master.serverApplicationTrafficSecret)
             return serverFinishBytes
         case .idle, .earlySecret, .masterSecret, .allSecrets:
             throw TLSError.handshakeError
@@ -401,7 +467,10 @@ fileprivate struct SessionKeyManager<HF: HashFunction> {
     mutating func postServerFinished(_ serverFinishedBytes: ByteBuffer) throws(TLSError) {
         switch self.state {
         case .handshakeSecret(let handshakeSecret):
-            self.state = .masterSecret(State.MasterSecret(handshakeSecret: handshakeSecret, serverFinishedBytes: serverFinishedBytes))
+            let master = State.MasterSecret(handshakeSecret: handshakeSecret, serverFinishedBytes: serverFinishedBytes)
+            self.state = .masterSecret(master)
+            emitKeyLog("CLIENT_TRAFFIC_SECRET_0", master.clientApplicationTrafficSecret)
+            emitKeyLog("SERVER_TRAFFIC_SECRET_0", master.serverApplicationTrafficSecret)
         case .idle, .earlySecret, .masterSecret, .allSecrets:
             logger.logInvalidStateTransition(stateName: self.state.logDescription, event: "postServerFinished")
             throw TLSError.handshakeError
