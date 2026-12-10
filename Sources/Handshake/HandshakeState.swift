@@ -578,7 +578,7 @@ extension HandshakeState {
         ) {
             self.configuration = configuration
             self.sessionToResume = sessionToResume
-            self.keyScheduler = ClientSessionKeyManager()
+            self.keyScheduler = ClientSessionKeyManager(keyLogCallback: configuration.keyLogCallback)
         }
     }
 
