@@ -841,10 +841,15 @@ extension HandshakeState {
 
                 switch ext {
                 case .alpn(.selection(let serverALPN)):
-                    guard serverHelloState.configuration.alpn != nil else {
+                    guard let offeredALPN = serverHelloState.configuration.alpn else {
                         // We didn't send ALPN, invalid.
                         logger.error("server unexpectedly offered alpn")
                         throw TLSError.unsupportedExtension
+                    }
+
+                    guard offeredALPN.contains(where: { $0.utf8.elementsEqual(serverALPN.utf8) }) else {
+                        logger.error("server selected alpn we did not offer")
+                        throw TLSError.illegalParameter
                     }
 
                     self.serverALPN = serverALPN
