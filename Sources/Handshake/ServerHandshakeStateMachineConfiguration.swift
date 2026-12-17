@@ -104,6 +104,9 @@ extension ServerHandshakeStateMachine {
         /// Whether the server is willing to accept early data.
         var enableEarlyData: Bool = false
 
+        /// Receives key lines for this connection's traffic secrets.
+        var keyLogCallback: SwiftTLSKeyLogCallback? = nil
+
         /// `true` when used within QUIC; `false` otherwise.
         var transportIsQUIC: Bool
 
@@ -323,6 +326,7 @@ extension ServerHandshakeStateMachine {
             enableEarlyData: Bool = false,
             asyncAuthenticator: AsyncAuthenticator? = nil,
             asyncVerifier: AsyncVerifier? = nil,
+            keyLogCallback: SwiftTLSKeyLogCallback? = nil,
             fallbackAuthentication: AuthenticationMethod? = nil
         ) {
             self.serverName = serverName
@@ -331,6 +335,7 @@ extension ServerHandshakeStateMachine {
             self.transportIsQUIC = transportIsQUIC
             self.enableEarlyData = enableEarlyData
             self.supportedCipherSuites = supportedCipherSuites
+            self.keyLogCallback = keyLogCallback
 
             do throws(TLSError) {
                 if transportIsQUIC {

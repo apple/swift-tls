@@ -239,3 +239,10 @@ public struct AsyncVerifier: Sendable {
         set { verifiableCertificateTypes = newValue }
     }
 }
+
+// Receives TLS 1.3 traffic secrets as lines in the SSLKEYLOGFILE format that Wireshark reads, one
+// complete line per call, newline included.
+//
+// Warning: These bytes decrypt the session.
+@_spi(SwiftTLSOptions)
+public typealias SwiftTLSKeyLogCallback = @Sendable ([UInt8]) -> Void

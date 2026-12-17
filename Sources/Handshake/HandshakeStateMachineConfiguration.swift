@@ -143,6 +143,9 @@ extension HandshakeStateMachine {
         /// Enable Early data.
         var enableEarlyData: Bool = false
 
+        /// Receives key lines for this connection's traffic secrets.
+        var keyLogCallback: SwiftTLSKeyLogCallback? = nil
+
         /// The public keys that will be accepted for this server name.
         var validPeerPublicKeys: [P256.Signing.PublicKey]? {
             return _validPeerPublicKeys
@@ -317,6 +320,7 @@ extension HandshakeStateMachine {
             enableEarlyData: Bool = false,
             asyncVerifier: AsyncVerifier? = nil,
             asyncAuthenticator: AsyncAuthenticator? = nil,
+            keyLogCallback: SwiftTLSKeyLogCallback? = nil,
             fallbackAuthentication: AuthenticationMethod? = nil
         ) {
             self.serverName = serverName
@@ -324,6 +328,7 @@ extension HandshakeStateMachine {
             self.alpn = alpn
             self.fixedKeyExchangeGroup = fixedKeyExchangeGroup.map { NamedGroup(rawValue: $0) }
             self.supportedCipherSuites = supportedCipherSuites
+            self.keyLogCallback = keyLogCallback
 
             do throws(TLSError) {
                 let (authentication, verification) = try Self.resolve(

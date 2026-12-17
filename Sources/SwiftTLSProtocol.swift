@@ -106,6 +106,10 @@ public struct SwiftTLSOptions: Sendable {
     // Preferred method for setting the private key
     public var privateKey: SwiftTLSPrivateKey?
 
+    // Receives key lines for this connection's traffic secrets. The lines decrypt the connection,
+    // so only set this where the secrets may be exposed.
+    public var keyLogCallback: SwiftTLSKeyLogCallback?
+
     // Option for setting private key that is currently
     // used in Network Framework which has a hard
     // time using CryptoKit types.
@@ -304,7 +308,8 @@ fileprivate func clientStateMachineFromTLSOptions(options: SwiftTLSOptions, forQ
             useRawEPSKs: false,
             enableEarlyData: options.enableEarlyData,
             asyncVerifier: options.asyncVerifier,
-            asyncAuthenticator: options.asyncAuthenticator
+            asyncAuthenticator: options.asyncAuthenticator,
+            keyLogCallback: options.keyLogCallback
         )
 
         var stateMachine: HandshakeStateMachine
@@ -392,7 +397,8 @@ fileprivate func serverStateMachineFromTLSOptions(options: SwiftTLSOptions, forQ
                 clientAuthentication: options.clientAuthentication,
                 enableEarlyData: options.enableEarlyData,
                 asyncAuthenticator: options.asyncAuthenticator,
-                asyncVerifier: options.asyncVerifier
+                asyncVerifier: options.asyncVerifier,
+                keyLogCallback: options.keyLogCallback
             )
         return try ServerHandshakeStateMachine(configuration: configuration)
     } catch {

@@ -355,7 +355,7 @@ extension ServerHandshakeState {
             configuration: ServerHandshakeStateMachine.Configuration
         ) {
             self.configuration = configuration
-            self.keyScheduler = ServerSessionKeyManager()
+            self.keyScheduler = ServerSessionKeyManager(keyLogCallback: configuration.keyLogCallback)
             self.epsks = configuration.epsks
             self.externalPSKSelectionCallback = configuration.epskSelectionCallback
             self.transportIsQUIC = configuration.transportIsQUIC
@@ -973,7 +973,7 @@ extension ServerHandshakeState {
 
             var keyScheduler = idleState.keyScheduler
 
-            try keyScheduler.postClientHello(clientHelloBytes: clientHelloBytes, negotiatedPSK: negotiatedPSKResult?.negotiatedPSK, binderValue: negotiatedPSKResult?.binderValue, bindersArrayLength: negotiatedPSKResult?.bindersArrayLength, useRawEPSKs: idleState.configuration.useRawEPSKs)
+            try keyScheduler.postClientHello(clientHelloBytes: clientHelloBytes, clientRandom: clientHello.random, negotiatedPSK: negotiatedPSKResult?.negotiatedPSK, binderValue: negotiatedPSKResult?.binderValue, bindersArrayLength: negotiatedPSKResult?.bindersArrayLength, useRawEPSKs: idleState.configuration.useRawEPSKs)
 
             let newState = Self(
                 originalState: idleState,
