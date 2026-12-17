@@ -680,6 +680,28 @@ class ExtensionParsingTests: XCTestCase {
         try self.assertIncrementalRead(expected: .alpn(ext), readFunction: { try $0.readExtension(messageType: .encryptedExtensions, helloRetryRequest: false) })
     }
 
+    func testALPNClientHelloEmptyProtocolNameFailsToParse() throws {
+        // RFC 7301 ProtocolName is opaque<1..2^8-1>.
+        let ext = Extension.ApplicationLayerProtocolNegotiation.offer(["a protocol", ""])
+
+        self.buffer.writeExtension(.alpn(ext))
+
+        XCTAssertThrowsError(try self.buffer.readExtension(messageType: .clientHello, helloRetryRequest: false)) { error in
+            XCTAssertEqual(error as? TLSError, .invalidApplicationProtocol)
+        }
+    }
+
+    func testALPNEncryptedExtensionsEmptyProtocolNameFailsToParse() throws {
+        // RFC 7301 ProtocolName is opaque<1..2^8-1>.
+        let ext = Extension.ApplicationLayerProtocolNegotiation.selection("")
+
+        self.buffer.writeExtension(.alpn(ext))
+
+        XCTAssertThrowsError(try self.buffer.readExtension(messageType: .encryptedExtensions, helloRetryRequest: false)) { error in
+            XCTAssertEqual(error as? TLSError, .invalidApplicationProtocol)
+        }
+    }
+
     func testALPN_failsToParseInAllOtherMessages() throws {
         let ext = Extension.ApplicationLayerProtocolNegotiation.offer(["a protocol", "anotha one"])
 

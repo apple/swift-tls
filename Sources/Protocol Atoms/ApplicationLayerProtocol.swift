@@ -22,7 +22,8 @@ typealias ApplicationLayerProtocol = String
 @available(SwiftTLS 0.1.0, *)
 extension InputBuffer {
     mutating func readApplicationLayerProtocol() -> ApplicationLayerProtocol? {
-        guard let length = self.readInteger(as: UInt8.self) else {
+        // RFC 7301: ProtocolName is opaque<1..2^8-1>.
+        guard let length = self.readInteger(as: UInt8.self), length > 0 else {
             return nil
         }
         guard let slice = self.read(length: Int(length)) else {

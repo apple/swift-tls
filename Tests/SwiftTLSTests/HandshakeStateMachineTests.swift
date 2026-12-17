@@ -1610,7 +1610,7 @@ class HandshakeStateMachineTests: XCTestCase {
     }
 
     func testCanReadALPNFullHandshake() throws {
-        let config = configurationGenerator.getClientConfigWithOptions(alpn:["a value"])
+        let config = configurationGenerator.getClientConfigWithOptions(alpn:["a value", "protocol"])
 
         var stateMachine = try HandshakeStateMachine(configuration: config)
         var parser = HandshakeMessageParser()
@@ -1796,6 +1796,75 @@ class HandshakeStateMachineTests: XCTestCase {
         try stateMachine.processHandshake().assertNoNewSessionTicket()
 #endif
 
+        XCTAssertNil(stateMachine.peerALPN)
+    }
+
+    /// Runs a full handshake up to the point where the client has received, but not yet processed,
+    /// an EncryptedExtensions message carrying `selection`.
+    private func clientStateMachineReceivingALPNSelection(offer: [String], selection: ApplicationLayerProtocol) throws -> HandshakeStateMachine {
+        let config = configurationGenerator.getClientConfigWithOptions(alpn: offer)
+
+        var stateMachine = try HandshakeStateMachine(configuration: config)
+        var parser = HandshakeMessageParser()
+        var scheduler = ClientSessionKeyManager<SHA384>()
+        var networkBuffer = ByteBuffer()
+
+        // client hello
+        var initialResult = try stateMachine.startHandshake()
+        initialResult.assertNewEncryptionLevel(.earlyData, .write)
+        parser.appendBytes(&initialResult.handshakeBytesToSend!)
+        guard let message = try parser.parseHandshakeMessage(), case .clientHello(var hello) = message.message else {
+            XCTFail()
+            return stateMachine
+        }
+        _ = try scheduler.sendingClientHello(clientHello: &hello, sessionToResume: nil, epsks: [], useRawEPSKs: false, currentTime: nil)
+
+        // server hello
+        var inputBuffer = stub_serverHelloBuffer
+        networkBuffer.writeBuffer(&inputBuffer)
+        let (_, keyData) = try self.serverPrivateKey.encap(publicKeyData: hello.clientKeyShare.keyExchange.readableBytesView)
+        let ecdheSecret = SymmetricKey(data: keyData)
+        try scheduler.postServerHello(ecdheSecret: ecdheSecret, serverHelloBytes: networkBuffer)
+        stateMachine.receivedNetworkData(&networkBuffer)
+        let result = try stateMachine.processHandshake()
+        XCTAssertNil(result?.handshakeBytesToSend)
+        result.assertNewReadAndWriteEncryptionLevel(.handshake)
+
+        // encrypted extensions
+        inputBuffer = makeEncryptedExtensionsBuffer(alpnSelection: selection)
+        networkBuffer.writeBuffer(&inputBuffer)
+        stateMachine.receivedNetworkData(&networkBuffer)
+        return stateMachine
+    }
+
+    func testAcceptALPNSelectionInOffer() throws {
+        var stateMachine = try self.clientStateMachineReceivingALPNSelection(offer: ["h2", "http/1.1"], selection: "http/1.1")
+        XCTAssertNoThrow(XCTAssertNil(try stateMachine.processHandshake()))
+        XCTAssertEqual(stateMachine.peerALPN, "http/1.1")
+    }
+
+    func testRejectALPNSelectionNotInOffer() throws {
+        var stateMachine = try self.clientStateMachineReceivingALPNSelection(offer: ["h2", "http/1.1"], selection: "zz-not-offered")
+        XCTAssertThrowsError(try stateMachine.processHandshake()) { error in
+            XCTAssertEqual(error as? TLSError, .illegalParameter)
+        }
+        XCTAssertNil(stateMachine.peerALPN)
+    }
+
+    func testRejectALPNSelectionPrefixOfOffer() throws {
+        var stateMachine = try self.clientStateMachineReceivingALPNSelection(offer: ["h2", "http/1.1"], selection: "http/1")
+        XCTAssertThrowsError(try stateMachine.processHandshake()) { error in
+            XCTAssertEqual(error as? TLSError, .illegalParameter)
+        }
+        XCTAssertNil(stateMachine.peerALPN)
+    }
+
+    func testRejectEmptyALPNSelection() throws {
+        // RFC 7301 ProtocolName is opaque<1..2^8-1>, so an empty name is a decode error.
+        var stateMachine = try self.clientStateMachineReceivingALPNSelection(offer: ["h2", "http/1.1"], selection: "")
+        XCTAssertThrowsError(try stateMachine.processHandshake()) { error in
+            XCTAssertEqual(error as? TLSError, .invalidApplicationProtocol)
+        }
         XCTAssertNil(stateMachine.peerALPN)
     }
 
