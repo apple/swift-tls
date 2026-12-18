@@ -68,22 +68,31 @@ extension Extension.PreSharedKey.OfferedPSKs.PSKBinderEntry: Hashable { }
 // Availability due to `RawSpan`
 @available(SwiftTLS 0.1.0, *)
 extension InputBuffer {
+    /// Reads a single `PSKIdentity`, or returns `nil` without consuming anything if the buffer
+    /// does not hold a complete entry.
+    ///
+    /// Callers use `nil` to terminate the identities list, so the whole entry is read under
+    /// `rewindOnNilOrError`: without it, an entry truncated after its identity vector would stay
+    /// consumed, and the terminating `nil` would be indistinguishable from a clean end of the
+    /// list. The leftover bytes instead fail the enclosing vector's excess-bytes check.
     mutating func readPSKIdentity() throws(TLSError) -> Extension.PreSharedKey.OfferedPSKs.PSKIdentity? {
-        guard let identity: ByteBuffer = try? self.readVariableLengthVector(lengthFieldType: UInt16.self, { buffer in
-            return ByteBuffer(copying: buffer.readAll())
-        }) else {
-            return nil
-        }
+        return try self.rewindOnNilOrError { buffer throws(TLSError) in
+            guard let identity: ByteBuffer = try? buffer.readVariableLengthVector(lengthFieldType: UInt16.self, { identityBytes in
+                return ByteBuffer(copying: identityBytes.readAll())
+            }) else {
+                return nil
+            }
 
-        guard let obfuscatedTicketAge = self.readInteger(as: UInt32.self) else {
-            return nil
-        }
+            guard let obfuscatedTicketAge = buffer.readInteger(as: UInt32.self) else {
+                return nil
+            }
 
-        guard identity.readableBytes > 0 else {
-            throw TLSError.insufficientBytes
-        }
+            guard identity.readableBytes > 0 else {
+                throw TLSError.insufficientBytes
+            }
 
-        return .init(identity: identity, obfuscatedTicketAge: obfuscatedTicketAge)
+            return .init(identity: identity, obfuscatedTicketAge: obfuscatedTicketAge)
+        }
     }
 
     mutating func readPSKBinderEntry() throws(TLSError) -> Extension.PreSharedKey.OfferedPSKs.PSKBinderEntry? {
