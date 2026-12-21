@@ -1482,4 +1482,46 @@ class TLSRecordHandlerTests: XCTestCase {
         XCTAssertEqual(serverRecordHandler.receivedApplicationData.readableBytes, 0)
     }
 
+    // post-handshake handshake records used to be buffered
+    // forever instead of parsed, growing 1:1 with whatever the peer sent.
+    // `keyUpdate` is unimplemented, so it throws out of the parser.
+    func testPostHandshakeKeyUpdateIsRejected() throws {
+        try runSuccessfulHandshake()
+
+        var keyUpdate = ByteBuffer()
+        keyUpdate.writeBytes([HandshakeType.keyUpdate.rawValue, 0x00, 0x00, 0x01, 0x00])
+        try clientRecordHandler.processPartialHandshakeResult(
+            partialHandshakeResult: PartialHandshakeResult(handshakeBytesToSend: keyUpdate)
+        )
+
+        XCTAssertThrowsError(try serverRecordHandler.processNetworkData(
+            networkDataIn: &clientRecordHandler.outgoingBytes
+        )) { error in
+            XCTAssertEqual(error as? TLSError, .handshakeInvalidMessage)
+        }
+        XCTAssertEqual(serverRecordHandler.alertWrote, .decodeError)
+    }
+
+    // A post-handshake message the parser *can* decode is rejected as unexpected.
+    func testPostHandshakeParseableMessageIsRejected() throws {
+        try runSuccessfulHandshake()
+
+        let ticket = NewSessionTicket(ticketLifetime: 1,
+                                      ticketAgeAdd: 2,
+                                      ticketNonce: ByteBuffer("nonce"),
+                                      ticket: ByteBuffer("ticket"),
+                                      extensions: [])
+        var messageBytes = ByteBuffer()
+        _ = TLSMessageSerializer().writeHandshakeMessage(.newSessionTicket(ticket), into: &messageBytes)
+        try clientRecordHandler.processPartialHandshakeResult(
+            partialHandshakeResult: PartialHandshakeResult(handshakeBytesToSend: messageBytes)
+        )
+
+        XCTAssertThrowsError(try serverRecordHandler.processNetworkData(
+            networkDataIn: &clientRecordHandler.outgoingBytes
+        )) { error in
+            XCTAssertEqual(error as? TLSError, .handshakeUnexpectedMessage)
+        }
+        XCTAssertEqual(serverRecordHandler.alertWrote, .unexpectedMessage)
+    }
 }

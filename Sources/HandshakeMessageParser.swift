@@ -28,6 +28,12 @@ private let logger = Logger(label: "com.apple.security.swifttls.HandshakeMessage
 // Availability due to `RawSpan`
 @available(SwiftTLS 0.1.0, *)
 struct HandshakeMessageParser {
+    /// NOTE: this length limit is not RFC specified. The length field is a uint24, so can be larger.
+    /// Boringssl sets a max length of 2^14 unless peer cert validation is supported then it
+    /// allows the max length to be 2^24.
+    /// Guard against erroneous handshake length values causing large memory allocations.
+    static let maxMessageLength = 0xFFFF
+
     private var bufferedBytes: ByteBuffer?
     var readClientHello: Bool = false
 
@@ -104,11 +110,8 @@ struct HandshakeMessageParser {
             return nil
         }
 
-        // NOTE: this length limit is not RFC specified. The length field is a uint24, so can be larger.
-        // Boringssl sets a max length of 2^14 unless peer cert validation is supported then it
-        // allows the max length to be 2^24.
-        // Guard against erroneous handshake length values causing large memory allocations.
-        guard length <= 0xFFFF else {
+        // NOTE: this length limit is not RFC specified. See `maxMessageLength`.
+        guard length <= Self.maxMessageLength else {
             if type == .clientHello {
                 // if we can at least tell that we were sent a client hello, but
                 // it is just too large

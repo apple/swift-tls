@@ -229,6 +229,57 @@ class RoundTripParserTests: XCTestCase {
         try self.roundTripTest_excessivelyLongLengthField(.newSessionTicket(message))
         try self.roundTripTest_shortLengthField(.newSessionTicket(message))
     }
+
+    // a max-length message whose last byte arrives coalesced with the
+    // message behind it is parsed, and so is that following message.
+    // This is the mTLS shape: a large Certificate, then CertificateVerify and
+    // Finished coalesced behind it.
+    func testMaxLengthMessageCoalescedWithFollowingMessageIsAccepted() throws {
+        let serializer = TLSMessageSerializer()
+        // 4-byte handshake header, then lifetime, age add, nonce vector and the
+        // ticket and extension length fields.
+        let overhead = 4 + 4 + 4 + (1 + 5) + 2 + 2
+        // A 4-byte header plus the longest permitted body.
+        let maxMessageBytes = 4 + HandshakeMessageParser.maxMessageLength
+
+        let big = NewSessionTicket(
+            ticketLifetime: 1,
+            ticketAgeAdd: 2,
+            ticketNonce: ByteBuffer("nonce"),
+            ticket: ByteBuffer(bytes: [UInt8](repeating: 0xAB,
+                                             count: maxMessageBytes - overhead)),
+            extensions: []
+        )
+        var bigBytes = ByteBuffer()
+        _ = serializer.writeHandshakeMessage(.newSessionTicket(big), into: &bigBytes)
+        XCTAssertEqual(bigBytes.readableBytes, maxMessageBytes)
+
+        let small = NewSessionTicket(ticketLifetime: 3,
+                                     ticketAgeAdd: 4,
+                                     ticketNonce: ByteBuffer("nonce"),
+                                     ticket: ByteBuffer("ticket"),
+                                     extensions: [])
+        var smallBytes = ByteBuffer()
+        _ = serializer.writeHandshakeMessage(.newSessionTicket(small), into: &smallBytes)
+
+        // Everything but the big message's last byte arrives first, leaving an
+        // incomplete message buffered.
+        var parser = HandshakeMessageParser()
+        var leading = bigBytes.readSlice(length: bigBytes.readableBytes - 1)!
+        parser.appendBytes(&leading)
+        XCTAssertEqual(parser.bytesToParse, maxMessageBytes - 1)
+        XCTAssertNil(try parser.parseHandshakeMessage())
+
+        // That last byte now arrives coalesced with the next message; both parse.
+        var tail = bigBytes
+        tail.writeBuffer(&smallBytes)
+        var parsed: HandshakeMessageParser.ParseResult?
+        try tail.withInputBuffer { input throws(TLSError) in
+            parsed = try parser.parseHandshakeMessage(incomingBytes: &input)
+        }
+        XCTAssertEqual(parsed?.message, .newSessionTicket(big))
+        XCTAssertEqual(try parser.parseHandshakeMessage()?.message, .newSessionTicket(small))
+    }
 }
 
 // Availability due to `RawSpan`

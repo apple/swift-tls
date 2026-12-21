@@ -151,8 +151,8 @@ struct ServerHandshakeStateMachine {
             // read clientFinished
             return try self.handleReadClientFinished(incomingBytes: &incomingBytes)
         case .readyForData:
-            // handshake complete
-            return .waitingForBytes
+            // handshake complete; reject any further handshake messages
+            return try self.handleReadPostHandshakeMessage(incomingBytes: &incomingBytes)
         }
     }
 
@@ -1012,6 +1012,18 @@ extension ServerHandshakeStateMachine {
         let result = try self.state.receivedClientFinished(clientFinished, bytes: message.messageBytes)
         logger.notice("server completed TLS handshake")
         return .partialResult(result)
+    }
+
+    private mutating func handleReadPostHandshakeMessage(incomingBytes: inout InputBuffer) throws(TLSError) -> StepResult {
+        logger.debug("server expecting no further handshake messages")
+
+        guard let message = try self.parser.parseHandshakeMessage(incomingBytes: &incomingBytes) else {
+            logger.debug("incomplete message, waiting for more data")
+            return .waitingForBytes
+        }
+
+        self.logUnexpectedMessage(message: message.message)
+        throw TLSError.handshakeUnexpectedMessage
     }
 
     private func logUnexpectedMessage(message: HandshakeMessage) {
