@@ -1164,6 +1164,33 @@ class ExtensionParsingTests: XCTestCase {
         )
     }
 
+    func testParsingServerNameWithTruncatedNonHostNameEntry() throws {
+        // RFC 6066 section 3: a NameType 1 entry declaring 0xffff bytes with none present.
+        var serializedExt = ByteBuffer(bytes: [0x00, 0x00, 0x00, 0x0b, 0x00, 0x09, 0x00, 0x00, 0x03, 0x05, 0x06, 0x07, 0x01, 0xff, 0xff])
+
+        XCTAssertThrowsError(try serializedExt.readExtension(messageType: .clientHello, helloRetryRequest: false)) { error in
+            XCTAssertEqual(error as? TLSError, .truncatedMessage)
+        }
+    }
+
+    func testParsingServerNameWithTruncatedNonHostNameEntryFollowedByBytes() throws {
+        // As above, with trailing bytes that must not be reinterpreted as entry structure.
+        var serializedExt = ByteBuffer(bytes: [0x00, 0x00, 0x00, 0x0d, 0x00, 0x0b, 0x00, 0x00, 0x03, 0x05, 0x06, 0x07, 0x05, 0xff, 0xff, 0xab, 0xcd])
+
+        XCTAssertThrowsError(try serializedExt.readExtension(messageType: .clientHello, helloRetryRequest: false)) { error in
+            XCTAssertEqual(error as? TLSError, .truncatedMessage)
+        }
+    }
+
+    func testParsingServerNameWithOnlyATruncatedNonHostNameEntry() throws {
+        // A truncation, not a missing host_name, so it matches the host_name path's error.
+        var serializedExt = ByteBuffer(bytes: [0x00, 0x00, 0x00, 0x05, 0x00, 0x03, 0x01, 0xff, 0xff])
+
+        XCTAssertThrowsError(try serializedExt.readExtension(messageType: .clientHello, helloRetryRequest: false)) { error in
+            XCTAssertEqual(error as? TLSError, .truncatedMessage)
+        }
+    }
+
     func testServerNameEncryptedExtensions() throws {
         let ext = Extension.ServerName.encryptedExtensions
 

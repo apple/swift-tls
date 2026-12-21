@@ -80,9 +80,15 @@ extension InputBuffer {
                         hostName = actualResult
                     } else {
                         // Ok, we don't support this, but we can consume the bytes and skip over it.
-                        try buffer.readVariableLengthVector(lengthFieldType: UInt16.self) { innerBuffer throws(TLSError) in
+                        let skipped: Void? = try buffer.readVariableLengthVector(lengthFieldType: UInt16.self) { innerBuffer throws(TLSError) in
                             // Skip all bytes by reading to the end
                             _ = innerBuffer.readAll()
+                        }
+
+                        // nil means truncated: the read position rewinds but we've already consumed
+                        // the NameType, so dropping it would misalign the loop and accept the entry.
+                        guard skipped != nil else {
+                            throw TLSError.truncatedMessage
                         }
                     }
                 }
