@@ -986,6 +986,30 @@ class ExtensionParsingTests: XCTestCase {
         XCTAssertThrowsError(try self.buffer.readExtension(messageType: .clientHello, helloRetryRequest: false))
     }
 
+    /// A trailing identity whose `obfuscated_ticket_age` is omitted so that the identities
+    /// vector ends exactly on the age boundary must be rejected, not silently dropped.
+    func testPreSharedKeyClientHello_rejectsTrailingIdentityTruncatedAtAgeBoundary() throws {
+        let identityA: [UInt8] = Array("identityA".utf8)
+        let identityB: [UInt8] = Array("identityB".utf8)
+
+        var identities: [UInt8] = []
+        identities += [0x00, UInt8(identityA.count)] + identityA + [0x00, 0x00, 0x00, 0x01]
+        // Trailing entry: identity vector only, the 4 age bytes are omitted.
+        identities += [0x00, UInt8(identityB.count)] + identityB
+
+        var binders: [UInt8] = []
+        binders += [32] + Array(repeatElement(0xab, count: 32))
+
+        var extensionData: [UInt8] = []
+        extensionData += [UInt8(identities.count >> 8), UInt8(identities.count & 0xff)] + identities
+        extensionData += [UInt8(binders.count >> 8), UInt8(binders.count & 0xff)] + binders
+
+        self.buffer.writeExtensionType(.preSharedKey)
+        self.buffer.writeVariableLengthVector(lengthFieldType: UInt16.self) { $0.writeBytes(extensionData) }
+
+        XCTAssertThrowsError(try self.buffer.readExtension(messageType: .clientHello, helloRetryRequest: false))
+    }
+
     func testPreSharedKeyServerHello() throws {
         let ext = Extension.PreSharedKey.serverHello(0xffff)
 
