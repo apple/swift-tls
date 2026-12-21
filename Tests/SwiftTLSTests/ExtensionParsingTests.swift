@@ -1292,6 +1292,30 @@ class ExtensionParsingTests: XCTestCase {
             }
         }
     }
+
+    /// An extensions block ending in a bare extension type, with its length field omitted, must
+    /// be rejected. The stray type bytes have to stay unconsumed so the enclosing vector sees
+    /// them as trailing data instead of reading the truncation as a clean end of the list.
+    func testExtensions_rejectsTrailingExtensionTypeWithoutLengthField() throws {
+        // One well-formed (unknown, empty) extension, then two stray type bytes.
+        let extensionsBlock: [UInt8] = [0xff, 0xff, 0x00, 0x00] + [0x00, 0x2b]
+        self.buffer.writeVariableLengthVector(lengthFieldType: UInt16.self) { $0.writeBytes(extensionsBlock) }
+
+        var copy = self.buffer!
+        XCTAssertThrowsError(try copy.readExtensions(messageType: .clientHello, helloRetryRequest: false)) { error in
+            XCTAssertEqual(error as? TLSError, .excessBytes)
+        }
+    }
+
+    /// An extension truncated after its type bytes must not consume them, so that the caller's
+    /// terminating `nil` stays distinguishable from a clean end of the extensions list.
+    func testExtension_truncatedAfterTypeDoesNotConsumeTypeBytes() throws {
+        self.buffer.writeBytes([0x00, 0x2b])
+
+        var copy = self.buffer!
+        XCTAssertNil(try copy.readExtension(messageType: .clientHello, helloRetryRequest: false))
+        XCTAssertEqual(copy.readableBytes, 2)
+    }
 }
 
 // Availability due to `RawSpan`
@@ -1300,6 +1324,12 @@ extension ByteBuffer {
     mutating func readExtension(messageType: HandshakeType, helloRetryRequest: Bool) throws(TLSError) -> Extension? {
         try withInputBuffer { inputBuffer throws(TLSError) in
             try inputBuffer.readExtension(messageType: messageType, helloRetryRequest: helloRetryRequest)
+        }
+    }
+
+    mutating func readExtensions(messageType: HandshakeType, helloRetryRequest: Bool) throws(TLSError) -> [Extension]? {
+        try withInputBuffer { inputBuffer throws(TLSError) in
+            try inputBuffer.readExtensions(messageType: messageType, helloRetryRequest: helloRetryRequest)
         }
     }
 }
