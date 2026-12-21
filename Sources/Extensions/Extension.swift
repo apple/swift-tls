@@ -71,42 +71,51 @@ extension Extension: Hashable { }
 // Availability due to `RawSpan`
 @available(SwiftTLS 0.1.0, *)
 extension InputBuffer {
+    /// Reads a single `Extension`, or returns `nil` without consuming anything if the buffer
+    /// does not hold a complete one.
+    ///
+    /// Callers use `nil` to terminate the extensions list, so the type bytes are read inside
+    /// `rewindOnNilOrError` too. `readVariableLengthVector` alone only restores the position
+    /// after them, which hides them from the enclosing extensions vector's trailing-byte check
+    /// and lets a truncated extension parse as a clean end of the vector.
     mutating func readExtension(messageType: HandshakeType, helloRetryRequest: Bool) throws(TLSError) -> Extension? {
-        guard let type = self.readExtensionType() else {
-            return nil
-        }
+        return try self.rewindOnNilOrError { buffer throws(TLSError) in
+            guard let type = buffer.readExtensionType() else {
+                return nil
+            }
 
-        return try self.readVariableLengthVector(lengthFieldType: UInt16.self) { extensionData throws(TLSError) in
-            switch type {
-            case .serverName:
-                return try .serverName(extensionData.readServerName(messageType: messageType))
-            case .supportedGroups:
-                return try .supportedGroups(extensionData.readSupportedGroups(messageType: messageType))
-            case .supportedVersions:
-                return try .supportedVersions(extensionData.readSupportedVersions(messageType: messageType))
-            case .applicationLayerProtocolNegotiation:
-                return try .alpn(extensionData.readALPN(messageType: messageType))
-            case .earlyData:
-                return try .earlyData(extensionData.readEarlyDataExtension(messageType: messageType))
-            case .signatureAlgorithms:
-                return try .signatureAlgorithms(extensionData.readSignatureAlgorithms(messageType: messageType))
-            case .clientCertificateType:
-                return try .clientCertificateType(extensionData.readCertificateType(messageType: messageType))
-            case .serverCertificateType:
-                return try .serverCertificateType(extensionData.readCertificateType(messageType: messageType))
-            case .keyShare:
-                return try .keyShare(extensionData.readKeyShare(messageType: messageType, helloRetryRequest: helloRetryRequest))
-            case .quicTransportParameters:
-                return try .quicTransportParameters(extensionData.readQUICTransportParameters(messageType: messageType))
-            case .preSharedKeyKexModes:
-                return try .preSharedKeyKexModes(extensionData.readPreSharedKeyKexModes(messageType: messageType))
-            case .preSharedKey:
-                return try .preSharedKey(extensionData.readPreSharedKey(messageType: messageType, helloRetryRequest: helloRetryRequest))
-            case .ticketRequest:
-                return try .ticketRequest(extensionData.readTicketRequestExtension(messageType: messageType))
-            default:
-                // We ignore unknown extensions - consume all remaining bytes
-                return .unknownExtension(type, ByteBuffer(copying: extensionData.readAll()))
+            return try buffer.readVariableLengthVector(lengthFieldType: UInt16.self) { extensionData throws(TLSError) in
+                switch type {
+                case .serverName:
+                    return try .serverName(extensionData.readServerName(messageType: messageType))
+                case .supportedGroups:
+                    return try .supportedGroups(extensionData.readSupportedGroups(messageType: messageType))
+                case .supportedVersions:
+                    return try .supportedVersions(extensionData.readSupportedVersions(messageType: messageType))
+                case .applicationLayerProtocolNegotiation:
+                    return try .alpn(extensionData.readALPN(messageType: messageType))
+                case .earlyData:
+                    return try .earlyData(extensionData.readEarlyDataExtension(messageType: messageType))
+                case .signatureAlgorithms:
+                    return try .signatureAlgorithms(extensionData.readSignatureAlgorithms(messageType: messageType))
+                case .clientCertificateType:
+                    return try .clientCertificateType(extensionData.readCertificateType(messageType: messageType))
+                case .serverCertificateType:
+                    return try .serverCertificateType(extensionData.readCertificateType(messageType: messageType))
+                case .keyShare:
+                    return try .keyShare(extensionData.readKeyShare(messageType: messageType, helloRetryRequest: helloRetryRequest))
+                case .quicTransportParameters:
+                    return try .quicTransportParameters(extensionData.readQUICTransportParameters(messageType: messageType))
+                case .preSharedKeyKexModes:
+                    return try .preSharedKeyKexModes(extensionData.readPreSharedKeyKexModes(messageType: messageType))
+                case .preSharedKey:
+                    return try .preSharedKey(extensionData.readPreSharedKey(messageType: messageType, helloRetryRequest: helloRetryRequest))
+                case .ticketRequest:
+                    return try .ticketRequest(extensionData.readTicketRequestExtension(messageType: messageType))
+                default:
+                    // We ignore unknown extensions - consume all remaining bytes
+                    return .unknownExtension(type, ByteBuffer(copying: extensionData.readAll()))
+                }
             }
         }
     }
