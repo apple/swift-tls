@@ -1811,4 +1811,107 @@ class ServerHandshakeStateMachineTests: XCTestCase {
         var serverStateMachine = try ServerHandshakeStateMachine(configuration: serverConfig)
         try runSuccessfulHandshake(clientStateMachine: &clientStateMachine, serverStateMachine: &serverStateMachine)
     }
+
+    // MARK: - Imported PSK candidate filtering
+
+    /// Records what `negotiatePSK` hands to the external psk selection callback.
+    private final class RecordedPSKOffer {
+        var invocationCount = 0
+        var candidates: [SwiftOfferedEPSK] = []
+    }
+
+    /// A server whose only authentication method is an epsk selection callback that records its
+    /// candidates and then declines, so negotiation stops before any key scheduling.
+    private func serverConfigRecordingEPSKOffers(
+        _ recorder: RecordedPSKOffer
+    ) -> ServerHandshakeStateMachine.Configuration {
+        ServerHandshakeStateMachine.Configuration(
+            epskSelectionCallback: { offered, complete in
+                recorder.invocationCount += 1
+                recorder.candidates = offered
+                complete(0, nil)
+            }
+        )
+    }
+
+    private func clientHelloOfferingImportedPSKs(_ identities: [Data]) -> ClientHello {
+        var clientHello = goodClientHello
+        clientHello.extensions.append(.preSharedKey(.clientHello(.init(
+            identities: identities.map {
+                .init(identity: ByteBuffer(data: $0), obfuscatedTicketAge: 0)
+            },
+            // The callback declines, so these are never verified. They only have to be long
+            // enough for `readPSKBinderEntry` to accept them.
+            binders: identities.map { _ in
+                .init(serializedBinder: ByteBuffer(data: Data(repeating: 0xab, count: SHA384.Digest.byteCount)))
+            }
+        ))))
+        return clientHello
+    }
+
+    private func offerImportedPSKsToServer(
+        _ identities: [Data],
+        recorder: RecordedPSKOffer
+    ) throws {
+        var serverStateMachine = try ServerHandshakeStateMachine(
+            configuration: self.serverConfigRecordingEPSKOffers(recorder)
+        )
+        let clientHello = self.clientHelloOfferingImportedPSKs(identities)
+        var buffer = ByteBuffer()
+        TLSMessageSerializer().writeHandshakeMessage(.clientHello(clientHello), into: &buffer)
+
+        XCTAssertEqual(serverStateMachine.stateDescription, "idle")
+        serverStateMachine.receivedNetworkData(&buffer)
+        // Declining the psk leaves the server with no usable authentication method, so the
+        // handshake fails somewhere after negotiation. Only the recorded offer matters here.
+        _ = try? serverStateMachine.processHandshake()
+    }
+
+    // A client may legitimately import one EPSK for several KDFs (RFC 9258) and offer them all
+    // in the same client hello. The server derives for the KDF implied by the negotiated cipher
+    // suite, so only the matching identity may reach the selection callback. Otherwise the
+    // callback sees indistinguishable duplicates and picking the wrong one fails binder
+    // verification on an otherwise valid handshake.
+    func testOfferedImportedPSKsAreFilteredToTheNegotiatedKDF() throws {
+        let epsk = configurationGenerator.getValidEPSK()
+        let identitySHA256 = try epsk.generateImportedIdentity(for: TLSKDFIdentifier.HKDF_SHA256).serialize()
+        let identitySHA384 = try epsk.generateImportedIdentity(for: TLSKDFIdentifier.HKDF_SHA384).serialize()
+
+        let recorder = RecordedPSKOffer()
+        try self.offerImportedPSKsToServer([identitySHA256, identitySHA384], recorder: recorder)
+
+        // Negotiated cipher suite is TLS_AES_256_GCM_SHA384, so only the SHA-384 import is
+        // usable. Both identities used to be forwarded as identical candidates.
+        XCTAssertEqual(recorder.invocationCount, 1)
+        XCTAssertEqual(recorder.candidates.count, 1)
+        XCTAssertEqual(recorder.candidates.first?.external_identity, epsk.externalIdentity.readableBytesView)
+        XCTAssertEqual(recorder.candidates.first?.context, epsk.context?.readableBytesView)
+    }
+
+    // The only offered identity is imported for a KDF the server will not derive for, so there
+    // is nothing selectable and no psk is negotiated.
+    func testOfferedImportedPSKForOtherKDFIsNotForwarded() throws {
+        let epsk = configurationGenerator.getValidEPSK()
+        let identitySHA256 = try epsk.generateImportedIdentity(for: TLSKDFIdentifier.HKDF_SHA256).serialize()
+
+        let recorder = RecordedPSKOffer()
+        try self.offerImportedPSKsToServer([identitySHA256], recorder: recorder)
+
+        XCTAssertEqual(recorder.invocationCount, 1)
+        XCTAssertTrue(recorder.candidates.isEmpty)
+    }
+
+    // Trailing bytes make an identity non-canonical, so it is not a usable imported identity
+    // and must not reach the callback either. Covers the parser fix end to end.
+    func testOfferedImportedPSKWithTrailingBytesIsNotForwarded() throws {
+        let epsk = configurationGenerator.getValidEPSK()
+        var identity = try epsk.generateImportedIdentity(for: TLSKDFIdentifier.HKDF_SHA384).serialize()
+        identity.append(contentsOf: [0xde, 0xad, 0xbe, 0xef])
+
+        let recorder = RecordedPSKOffer()
+        try self.offerImportedPSKsToServer([identity], recorder: recorder)
+
+        XCTAssertEqual(recorder.invocationCount, 1)
+        XCTAssertTrue(recorder.candidates.isEmpty)
+    }
 }

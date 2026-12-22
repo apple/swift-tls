@@ -656,6 +656,8 @@ struct TLSRecordHandler: ~Copyable {
             return .internalError
         case .insufficientLengthForEPSK:
             return .internalError
+        case .emptyExternalIdentity:
+            return .internalError
         case .serverMissingSigningKey:
             return .internalError
         case .serverMissingSignature:
