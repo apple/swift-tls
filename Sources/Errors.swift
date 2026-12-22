@@ -42,6 +42,7 @@ enum TLSError: Error, Equatable {
     case missingTargetKDFs
     case importedIdentityTooLong
     case insufficientLengthForEPSK
+    case emptyExternalIdentity
     case serverMissingSigningKey
     case serverMissingSignature
     case serverMissingCertificate

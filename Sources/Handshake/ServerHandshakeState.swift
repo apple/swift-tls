@@ -482,6 +482,14 @@ extension ServerHandshakeState {
                     if !useRawEPSKs {
                         // check if offered psk is an imported psk
                         if let importedIdentity = ImportedIdentity.getImportedIdentity(serialized: pskIdentity.identity.readableBytesSpan) {
+                            // We only ever derive for `externalPSKKDF`, so an identity imported
+                            // for a different KDF resolves to a different key and could only fail
+                            // binder verification.
+                            guard importedIdentity.targetKDF == externalPSKKDF.rawValue else {
+                                logger.debug("skipping offered psk imported for a different KDF")
+                                continue
+                            }
+
                             for supportedPSK in serverSupportedPSKs {
                                 // this checks the full serialized identity including KDF, context, and external identity
                                 if supportedPSK.identity == pskIdentity.identity {
@@ -495,6 +503,8 @@ extension ServerHandshakeState {
                             // if it didn't match a pre-imported psk, store it to later pass to the external psk selection callback (if set)
                             offeredEPSKs.append(SwiftOfferedEPSK(external_identity: importedIdentity.externalIdentity, context: importedIdentity.context))
                             offeredEPSKIndices.append(UInt16(i))
+                        } else {
+                            logger.debug("skipping offered psk whose identity is not a valid imported identity")
                         }
                     } else {
                         // check if offered psk is a raw psk

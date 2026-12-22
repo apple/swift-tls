@@ -33,13 +33,20 @@ struct EPSK {
             throw TLSError.insufficientLengthForEPSK
         }
 
+        // RFC 9258 section 5.1 declares `external_identity<1..2^16-1>`. Rejecting it here makes
+        // the misconfiguration loud, rather than letting `getImportedIdentity` return nil later
+        // and the server silently skip a PSK it was configured with.
+        guard externalIdentity.readableBytes > 0 else {
+            throw TLSError.emptyExternalIdentity
+        }
+
         self.externalIdentity = externalIdentity
         self.epsk = epsk
         self.context = context
     }
 
     internal func generateImportedIdentity(for targetKDF: TLSKDFIdentifier) throws(TLSError) -> ImportedIdentity {
-        return try ImportedIdentity(externalIdentity: externalIdentity, context: context, targetProtocol: 0x0304, targetKDF: targetKDF.rawValue)
+        return try ImportedIdentity(externalIdentity: externalIdentity, context: context, targetProtocol: .tlsv13, targetKDF: targetKDF.rawValue)
     }
 
     func deriveImportedPSKs(for targetKDFs: [TLSKDFIdentifier]) throws(TLSError) -> [ImportedPSK] {
@@ -177,10 +184,11 @@ struct RawEPSK: Equatable, PSKProtocol {
 struct ImportedIdentity: Hashable {
     let externalIdentity: ByteBuffer
     let context: ByteBuffer?
-    let targetProtocol: UInt16 // 0x0304 for TLS 1.3
+    /// RFC 9258 imported PSKs are only defined for TLS 1.3, so this is always `.tlsv13`.
+    let targetProtocol: ProtocolVersion
     let targetKDF: UInt16
 
-    init(externalIdentity: ByteBuffer, context: ByteBuffer?, targetProtocol: UInt16, targetKDF: UInt16) throws(TLSError) {
+    init(externalIdentity: ByteBuffer, context: ByteBuffer?, targetProtocol: ProtocolVersion, targetKDF: UInt16) throws(TLSError) {
         // reject any ImportedIdentity that exceeds 2^16 - 1 octets (max size of PSK extension)
         guard externalIdentity.readableBytes + (context?.readableBytes ?? 0) + 8 <= UInt16.max else {
             throw TLSError.importedIdentityTooLong
@@ -200,7 +208,7 @@ struct ImportedIdentity: Hashable {
         } else {
             buffer.writeInteger(0, as: UInt16.self)
         }
-        buffer.writeInteger(self.targetProtocol, as: UInt16.self)
+        buffer.writeProtocolVersion(self.targetProtocol)
         buffer.writeInteger(self.targetKDF)
 
         return buffer.readableBytesView
@@ -210,8 +218,24 @@ struct ImportedIdentity: Hashable {
         var buffer = InputBuffer(storage: serialized)
         guard let externalIdentity = buffer.readLengthPrefixed(lengthAs: UInt16.self, { ByteBuffer(copying: $0.bytes) }),
               let context = buffer.readLengthPrefixed(lengthAs: UInt16.self, { ByteBuffer(copying: $0.bytes) }),
-              let targetProtocol = buffer.readInteger(as: UInt16.self),
+              let targetProtocol = buffer.readProtocolVersion(),
               let targetKDF = buffer.readInteger(as: UInt16.self) else {
+            throw TLSError.invalidSerializedImportedIdentity
+        }
+
+        // Trailing bytes are not a valid encoding of an ImportedIdentity, the same excess-bytes
+        // rule `InputBuffer.readVariableLengthVector` applies to every other vector we parse.
+        guard buffer.byteCount == 0 else {
+            throw TLSError.invalidSerializedImportedIdentity
+        }
+
+        // RFC 9258 section 5.1 declares `external_identity<1..2^16-1>`, so an empty one is not
+        // a valid encoding. `context<0..2^16-1>` may legitimately be empty.
+        guard externalIdentity.readableBytes > 0 else {
+            throw TLSError.invalidSerializedImportedIdentity
+        }
+
+        guard targetProtocol == .tlsv13 else {
             throw TLSError.invalidSerializedImportedIdentity
         }
 
