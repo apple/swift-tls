@@ -604,6 +604,19 @@ extension ServerHandshakeState {
             }
         }
 
+        /// RFC 9846 section 9.2: `signature_algorithms` is REQUIRED for certificate
+        /// authentication, and a server that does not receive a required extension MUST abort
+        /// the handshake with `missing_extension`.
+        func validateSignatureAlgorithms(pskNegotiated: Bool) throws(TLSError) {
+            guard !pskNegotiated else {
+                return
+            }
+            guard clientOfferedSignatureAlgs != nil else {
+                logger.error("client hello missing required signature_algorithms extension")
+                throw TLSError.missingExtension
+            }
+        }
+
         func negotiateSignatureAlgorithm() throws(TLSError) -> SignatureScheme? {
             // negotiate signature algorithm
             if let clientOfferedSignatureAlgs {
@@ -620,7 +633,9 @@ extension ServerHandshakeState {
                 }
                 return negotiatedSignatureAlgorithm
             } else {
-                // default to server preferred signature algorithm if client did not send signature_algorithm extension
+                // The client omitted the extension. If this handshake still needs a certificate,
+                // `validateSignatureAlgorithms` aborts it shortly after this returns and the value
+                // is discarded; a psk handshake signs nothing and never reads it.
                 return serverSupportedSignatureAlgs[0]
             }
         }
@@ -932,6 +947,10 @@ extension ServerHandshakeState {
             // negotiatedCipherSuite uniquely identifies KDF of an imported psk
             let externalPSKKDF = try TLSKDFIdentifier.cipherSuiteToKDFIdentifier(cipherSuite: negotiatedCipherSuite)
             let negotiatedPSKResult = try clientHelloVerifier.negotiatePSK(externalPSKKDF: externalPSKKDF)
+
+            // Now that psk negotiation has settled, a handshake still heading for certificate
+            // authentication must have offered `signature_algorithms`.
+            try clientHelloVerifier.validateSignatureAlgorithms(pskNegotiated: negotiatedPSKResult != nil)
 
             let alpnSelectionResult = try clientHelloVerifier.getALPNSelection(selfALPN: idleState.configuration.alpn)
 
