@@ -848,6 +848,7 @@ class ServerHandshakeStateMachineCallbackTests: XCTestCase {
         serverStateMachine: inout ServerHandshakeStateMachine,
         expectedError: TLSError,
         errorLocation: ErrorLocation,
+        dropClientHelloExtensions: [ExtensionType]? = nil,
         extraClientHelloExtensions: [Extension]? = nil
     ) throws {
         // Reset callback flags
@@ -864,6 +865,29 @@ class ServerHandshakeStateMachineCallbackTests: XCTestCase {
             return
         }
         var clientHelloBytes = try clientStateMachine.startHandshake().handshakeBytesToSend!
+
+        // Parse the client hello and drop extensions.
+        if let dropClientHelloExtensions {
+            var clientHandshakeParser = HandshakeMessageParser()
+            var clientHelloBytesCopy = clientHelloBytes
+            clientHandshakeParser.appendBytes(&clientHelloBytesCopy)
+
+            guard let message = try clientHandshakeParser.parseHandshakeMessage() else {
+                XCTFail("failed to parse client hello")
+                return
+            }
+
+            guard case .clientHello(var parsedClientHello) = message.message else {
+                XCTFail("expected clientHello message")
+                return
+            }
+
+            parsedClientHello.extensions.removeAll { dropClientHelloExtensions.contains($0.type) }
+
+            var buffer = ByteBuffer()
+            TLSMessageSerializer().writeHandshakeMessage(.clientHello(parsedClientHello), into: &buffer)
+            clientHelloBytes = buffer
+        }
 
         // Parse the client hello and inject extensions.
         if let extraClientHelloExtensions {
@@ -1327,6 +1351,21 @@ class ServerHandshakeStateMachineCallbackTests: XCTestCase {
     }
 
     // -- certificate negotation failures --
+
+    // The client omits signature_algorithms while heading for x509 authentication. RFC 9846
+    // section 9.2 requires the extension there, so the server must abort with missing_extension
+    // rather than falling back to its own preferred algorithm.
+    func testNetworkDataSadPathClientMissingSignatureAlgorithmsExtension() throws {
+        var clientStateMachine = try HandshakeStateMachine(configuration: self.clientConfigCertificate)
+        var serverStateMachine = try ServerHandshakeStateMachine(configuration: self.serverConfigCertificateCallbackSelectsWrongAlgorithm)
+        try runFailedHandshake(
+            clientStateMachine: &clientStateMachine,
+            serverStateMachine: &serverStateMachine,
+            expectedError: TLSError.missingExtension,
+            errorLocation: .readClientHello,
+            dropClientHelloExtensions: [.signatureAlgorithms]
+        )
+    }
 
     // client: rawPublicKey, server: x509
     func testNetworkDataFailuresAgreementClientRPKServerCertificate() throws {

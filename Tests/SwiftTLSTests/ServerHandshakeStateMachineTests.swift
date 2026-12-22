@@ -1381,8 +1381,9 @@ class ServerHandshakeStateMachineTests: XCTestCase {
         }
     }
 
-    // TODO: when certificate support added, add a test for client hello without signature_algorithms extension
-    // client hello without signature_algorithms extension ok (since always using raw public keys)
+    // A raw public key is still delivered in a Certificate message and signed in
+    // CertificateVerify, so it is certificate authentication as far as RFC 9846 section 9.2 is
+    // concerned: the client has to say which signature schemes it accepts.
     func testClientHelloMissingSignatureAlgorithmsExtension() throws {
         let serverConfig = configurationGenerator.getServerConfigWithOptions()
         var serverStateMachine = try ServerHandshakeStateMachine(configuration: serverConfig)
@@ -1394,7 +1395,9 @@ class ServerHandshakeStateMachineTests: XCTestCase {
         // Read Client Hello
         XCTAssertEqual(serverStateMachine.stateDescription, "idle")
         serverStateMachine.receivedNetworkData(&buffer)
-        XCTAssertNoThrow(try serverStateMachine.processHandshake())
+        XCTAssertThrowsError(try serverStateMachine.processHandshake()) { error in
+            XCTAssertEqual(error as? TLSError, .missingExtension)
+        }
     }
 
     // client hello no common signature algoirthms
