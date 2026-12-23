@@ -485,9 +485,11 @@ class TLSRecordHandlerTests: XCTestCase {
     func testClientSendsGarbageAsFirstMessage() throws {
         var garbage = ByteBuffer(data: Data("hello world this is garbage".utf8))
 
-        // server should throw an error but not try to send an alert since there is no connection
+        // The length field parses far past the maximum, so the server answers record_overflow
+        // instead of throwing silently and leaving the connection live.
         XCTAssertThrowsError(try serverRecordHandler.processNetworkData(networkDataIn: &garbage))
-        XCTAssert(serverRecordHandler.alertWrote == nil)
+        XCTAssertEqual(serverRecordHandler.alertWrote, .recordOverflow)
+        XCTAssertTrue(serverRecordHandler.connectionFailed)
     }
 
     func testServerSendsAlertForBadClientHello() throws {
@@ -1106,18 +1108,30 @@ class TLSRecordHandlerTests: XCTestCase {
     // received before the first ClientHello message or after the peer's Finished
     // message, it MUST be treated as an unexpected record type"
     //
-    // Note: since the server hasn't started a handshake yet, the generic
-    // "no connection exists" guard in processNetworkData normalizes
-    // the underlying error to processNetworkDataErrorBeforeHandshakeStart and
-    // suppresses sending an alert, same as it does for a plaintext alert
-    // arriving before handshake start.
+    // Alerted even though the handshake has not started: RFC 9846 section 6.2 asks for an
+    // alert on a fatal error, and the connection must be reported as failed regardless.
     func testChangeCipherSpecBeforeFirstClientHelloIsRejected() throws {
         var buffer = ByteBuffer(data: try Data(hexString: "140303000101"))
 
         XCTAssertThrowsError(try serverRecordHandler.processNetworkData(networkDataIn: &buffer)) { error in
-            XCTAssertEqual(error as? TLSError, .processNetworkDataErrorBeforeHandshakeStart)
+            XCTAssertEqual(error as? TLSError, .handshakeUnexpectedMessage)
+        }
+        XCTAssertEqual(serverRecordHandler.alertWrote, .unexpectedMessage)
+        XCTAssertTrue(serverRecordHandler.connectionFailed)
+    }
+
+    // We do not answer an alert with an alert, so `connectionFailed` rather than
+    // `alertSentOrReceived` is what reports the failure here.
+    func testAlertBeforeFirstClientHelloIsRejectedWithoutAnswering() throws {
+        // fatal(2) handshake_failure(40) in a plaintext alert record
+        var buffer = ByteBuffer(data: try Data(hexString: "15030300020228"))
+
+        XCTAssertThrowsError(try serverRecordHandler.processNetworkData(networkDataIn: &buffer)) { error in
+            XCTAssertEqual(error as? TLSError, .invalidAlertBeforeHandshakeStart)
         }
         XCTAssertNil(serverRecordHandler.alertWrote)
+        XCTAssertFalse(serverRecordHandler.alertSentOrReceived)
+        XCTAssertTrue(serverRecordHandler.connectionFailed)
     }
 
     // Ensure a CCS after peer Finished is rejected.
@@ -1145,9 +1159,10 @@ class TLSRecordHandlerTests: XCTestCase {
         var buffer = ByteBuffer(data: try Data(hexString: "140303000101"))
 
         XCTAssertThrowsError(try clientRecordHandler.processNetworkData(networkDataIn: &buffer)) { error in
-            XCTAssertEqual(error as? TLSError, .processNetworkDataErrorBeforeHandshakeStart)
+            XCTAssertEqual(error as? TLSError, .handshakeUnexpectedMessage)
         }
-        XCTAssertNil(clientRecordHandler.alertWrote)
+        XCTAssertEqual(clientRecordHandler.alertWrote, .unexpectedMessage)
+        XCTAssertTrue(clientRecordHandler.connectionFailed)
     }
 
     // Client-side: Ensure a CCS after peer Finished is rejected.

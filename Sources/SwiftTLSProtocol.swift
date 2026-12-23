@@ -837,10 +837,11 @@ class SwiftTLSServerHandshaker: SwiftTLSHandshaker {
 @available(SwiftTLS 0.1.0, *)
 public struct SwiftTLSHandshakeAndRecordManager: ~Copyable {
     public var state: SwiftTLSRecordProtocolState {
+        // A pre-ClientHello failure leaves `handshakeStarted` false, so this has to come first.
+        if recordHandler.connectionFailed {
+            return .disconnected
+        }
         if recordHandler.handshakeStarted {
-            if recordHandler.alertSentOrReceived {
-                return .disconnected
-            }
             if recordHandler.closureAlertReceived {
                 return .readclosed
             }

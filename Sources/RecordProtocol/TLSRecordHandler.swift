@@ -548,6 +548,10 @@ struct TLSRecordHandler: ~Copyable {
     var tlsError: TLSError? = nil
 
     var alertSentOrReceived: Bool { self.alertRead != nil || self.alertWrote != nil }
+
+    /// True once the connection has terminally failed, with or without an alert.
+    /// Failures before the first ClientHello send none, so `alertSentOrReceived` misses them.
+    var connectionFailed: Bool { self.alertSentOrReceived || self.tlsError != nil }
     var closureAlertReceived: Bool { self.closureAlertRead }
 
     mutating func sendCloseNotify() {
@@ -803,18 +807,22 @@ struct TLSRecordHandler: ~Copyable {
             #else
             logger.error("error processing network data: \(error)")
             #endif
-            guard self.handshakeStarted else {
-                // If we haven't started a handshake we shouldn't send an alert.
-                // Client should never get here (we always send client hello
-                // before processing network data).
-                // Server can get here if client sends something besides a valid
-                // client hello as first message.
+            // A peer that sent an alert is already closing.
+            guard self.handshakeStarted || error != .invalidAlertBeforeHandshakeStart else {
+                logger.error("TLS alert received before handshake started")
+                self.tlsError = error
+                throw error
+            }
+            if !self.handshakeStarted {
+                // Only a server reaches this,
+                // when the first record is not a valid ClientHello.
+                //
+                // stateless HelloRetryRequest must exempt change_cipher_spec here, which
+                // arrives looking like the first record (RFC 9846 section 4.3.2).
                 let errString = self.stateMachine.isServer ?
                                 "First data TLS server received did not match a valid Client Hello" :
                                 "TLS client unexpectedly processed network data before sending client hello. This should never happen."
                 logger.error("TLS error occurred from processing network data before handshake started: \(errString)")
-                self.tlsError = TLSError.processNetworkDataErrorBeforeHandshakeStart
-                throw TLSError.processNetworkDataErrorBeforeHandshakeStart
             }
             let alert = tlsErrorToAlert(error: error)
             if alert != .closeNotify {
