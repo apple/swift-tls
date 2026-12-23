@@ -1690,9 +1690,11 @@ class HandshakeStateMachineCallbackTests: XCTestCase {
         XCTAssertNil(types.client)
     }
 
-    // An x509-presenting client does offer client_certificate_type, because the absence of
-    // that extension would mean x509 for a client that cannot present one.
-    func testClientHelloCertificateAuthOffersX509ClientCertificateType() throws {
+    // RFC 7250 section 4.1 requires the extension to be omitted when there is nothing to offer
+    // other than the default x509 type, so a client that can only present x509 stays silent.
+    // The extension negotiates the type, not whether a certificate can be presented at all, so
+    // omitting it loses nothing: the server reads absence as x509 either way.
+    func testClientHelloCertificateAuthOffersNoX509ClientCertificateType() throws {
         let types = try clientHelloCertificateTypes(
             HandshakeStateMachine.Configuration(
                 fixedKeyExchangeGroup: NamedGroup.secp384.rawValue,
@@ -1709,7 +1711,7 @@ class HandshakeStateMachineCallbackTests: XCTestCase {
             )
         )
         XCTAssertNil(types.server)
-        XCTAssertEqual(types.client, [CertificateType.x509])
+        XCTAssertNil(types.client)
     }
 
     // A verifier that accepts both types is not x509-only, so the extension is sent.

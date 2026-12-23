@@ -155,9 +155,11 @@ struct HandshakeStateMachine {
         }
 
         // Offered only when we can present a Certificate Message in response to a
-        // CertificateRequest message from the server.
+        // CertificateRequest message from the server. RFC 7250 section 4.1 requires the
+        // extension to be omitted when there is nothing to offer other than the default X.509
+        // type, so a client that can only present X.509 signals that by staying silent.
         let providableClientTypes = idleState.configuration.providableClientCertificateTypes
-        if !providableClientTypes.isEmpty {
+        if !providableClientTypes.isEmpty && providableClientTypes != [.x509] {
             logger.debug("client sending client_certificate_types extension")
             helloExtensions.append(.clientCertificateType(.offer(providableClientTypes)))
         }
