@@ -913,6 +913,20 @@ class ServerHandshakeStateMachineTests: XCTestCase {
         try runSuccessfulPSKAuthenticatedHandshake(clientStateMachine: &clientStateMachine, serverStateMachine: &serverStateMachine)
     }
 
+    // A PSK-only client cannot verify certificates, so a server that ignores the PSK must be rejected.
+    func testPSKOnlyClientRejectsServerCertificate() throws {
+        let clientConfig = configurationGenerator.getClientEPSKConfiguration()
+        let serverConfig = configurationGenerator.getServerConfigWithOptions()
+        var clientStateMachine = try HandshakeStateMachine(configuration: clientConfig)
+        var serverStateMachine = try ServerHandshakeStateMachine(configuration: serverConfig)
+        try runFailedHandshake(
+            clientStateMachine: &clientStateMachine,
+            serverStateMachine: &serverStateMachine,
+            expectedError: TLSError.handshakeUnexpectedMessage,
+            errorLocation: .readServerCertificateVerify
+        )
+    }
+
     func testRawExternalPSKHappyPath() throws {
         let clientConfig = configurationGenerator.getClientEPSKConfiguration(raw:true)
         let serverConfig = configurationGenerator.getServerEPSKConfiguration(raw: true)

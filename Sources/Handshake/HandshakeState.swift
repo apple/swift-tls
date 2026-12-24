@@ -243,18 +243,9 @@ enum HandshakeState {
                 )
                 return .finished
             default:
-                guard try certificateState.certificates.verifyServerCertificateVerifySignature(
-                    message: certificateVerify,
-                    validKeys: [],
-                    keyScheduler: certificateState.keyScheduler
-                ) else {
-                    logger.error("verification failed")
-                    throw TLSError.certificateError
-                }
-                self = .serverCertificateVerify(
-                    try ServerCertificateVerifyState.verifiedPeer(originalState: certificateState, certificateVerifyBytes: certificateVerifyBytes)
-                )
-                return .finished
+                // No way to verify a certificate (e.g. PSK-only client): the server must not send one.
+                logger.error("server sent a certificate but no verification method is configured")
+                throw TLSError.handshakeUnexpectedMessage
             }
         default:
             preconditionFailure()

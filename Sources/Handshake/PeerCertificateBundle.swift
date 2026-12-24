@@ -126,7 +126,8 @@ struct PeerCertificateBundle {
             // We don't do proper verification of X.509 because we don't want to bring in that dependency stack into
             // this path. We use X.509 for testing purposes only.
             if !Self.supportsUnverifiedX509 {
-                fatalError("Self.supportsUnverifiedX509 MUST be true for this path")
+                logger.error("x.509 verification is not supported on this path")
+                return false
             }
             logger.notice("skipping validation of x.509")
             return true
@@ -163,7 +164,8 @@ struct PeerCertificateBundle {
             // this path. We use X.509 for testing purposes only. Use the callback-based API to implement X509
             // verification.
             if !Self.supportsUnverifiedX509 {
-                fatalError("Self.supportsUnverifiedX509 MUST be true for this path")
+                logger.error("x.509 verification is not supported on this path")
+                return false
             }
             logger.warning("skipping validation of x.509, you should use the callback-based API for this")
             return true
@@ -188,7 +190,8 @@ struct PeerCertificateBundle {
             // We don't do proper verification of X.509 because we don't want to bring in that dependency stack into
             // this path. We use X.509 for testing purposes only.
             if !Self.supportsUnverifiedX509 {
-                fatalError("Self.supportsUnverifiedX509 MUST be true for this path")
+                logger.error("x.509 verification is not supported on this path")
+                return false
             }
             logger.notice("X.509 would always be trusted")
             return true
