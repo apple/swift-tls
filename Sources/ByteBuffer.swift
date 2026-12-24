@@ -175,6 +175,13 @@ struct ByteBuffer {
         return ByteBuffer(data: slice)
     }
 
+    /// Drops the bytes that have already been read, so their memory can be freed.
+    mutating func discardReadBytes() {
+        guard self.readerIndex > self.backingData.startIndex else { return }
+        let unread = ByteBuffer(copying: self.readableBytesSpan)
+        self = unread
+    }
+
     var readableBytesView: Data {
         return self.backingData[self.readerIndex..<self.writerIndex]
     }

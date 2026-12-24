@@ -625,6 +625,24 @@ class RecordParsingTests: XCTestCase {
         XCTAssertEqual(recordParser.numberOfBytesBuffered, 0)
     }
 
+    func testConsumedRecordsAreDiscardedWhenReadsEndMidRecord() throws {
+        // Every append ends one byte into the next record, so the buffer never drains to zero.
+        let record = RecordParsingTests.oneRTTClientHelloFullRecord
+        recordParser.appendBytes(record + record.prefix(1))
+        for _ in 0..<3 {
+            XCTAssertNotNil(try recordParser.parsePlaintextRecord())
+            XCTAssertEqual(recordParser.numberOfBytesBuffered, 1)
+            recordParser.appendBytes(Array(record.dropFirst()) + record.prefix(1))
+        }
+
+        var buffer = ByteBuffer(bytes: [1, 2, 3, 4])
+        _ = buffer.readSlice(length: 3)
+        buffer.discardReadBytes()
+        XCTAssertEqual(buffer.readerIndex, 0)
+        XCTAssertEqual(buffer.writerIndex, 1)
+        XCTAssertEqual(buffer.readBytes(length: 1), [4])
+    }
+
     func testParseServerHelloFullRecordSuccess() throws {
         recordParser.appendBytes(RecordParsingTests.oneRTTServerHelloFullRecord)
         XCTAssertEqual(recordParser.numberOfBytesBuffered, RecordParsingTests.oneRTTServerHelloFullRecord.count)
