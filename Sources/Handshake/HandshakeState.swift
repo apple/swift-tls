@@ -1048,13 +1048,11 @@ extension HandshakeState {
                 throw TLSError.handshakeInvalidMessage
             }
 
-            let serverSupportedSignatureAlgorithms = serverCertificateRequest.extensions.first(where: { ext in ext.type == .signatureAlgorithms})
-            switch serverSupportedSignatureAlgorithms! {
-                case .signatureAlgorithms(let sigAlgs):
-                    self.clientCertificateSignatureAlgorithms = sigAlgs.schemes
-                default:
-                    self.clientCertificateSignatureAlgorithms = nil
+            guard case .signatureAlgorithms(let sigAlgs)? = serverCertificateRequest.extensions.first(where: { ext in ext.type == .signatureAlgorithms}) else {
+                logger.error("received certificate request without a 'signature_algorithms' extension.")
+                throw TLSError.handshakeInvalidMessage
             }
+            self.clientCertificateSignatureAlgorithms = sigAlgs.schemes
             // TODO: Should do more to check for duplicate extensions on all messages
             guard serverCertificateRequest.extensions.count(where: { ext in ext.type == .signatureAlgorithms}) == 1 else {
                 logger.error("received certificate request without exactly one 'signature_algorithms' extension.")
