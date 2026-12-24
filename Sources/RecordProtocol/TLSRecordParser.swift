@@ -47,6 +47,8 @@ struct TLSRecordParser: ~Copyable {
         if self.bufferedBytes == nil {
             self.bufferedBytes = buffer.readSlice(length: buffer.readableBytes)
         } else {
+            // Free consumed records here, once per network read, not once per record.
+            self.bufferedBytes!.discardReadBytes()
             self.bufferedBytes!.writeBuffer(&buffer)
         }
     }
@@ -55,6 +57,7 @@ struct TLSRecordParser: ~Copyable {
         if self.bufferedBytes == nil {
             self.bufferedBytes = ByteBuffer(bytes: buffer)
         } else {
+            self.bufferedBytes!.discardReadBytes()
             self.bufferedBytes!.writeBytes(buffer)
         }
     }
