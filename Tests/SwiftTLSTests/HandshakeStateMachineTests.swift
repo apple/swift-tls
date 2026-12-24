@@ -820,6 +820,39 @@ class HandshakeStateMachineTests: XCTestCase {
         }
     }
 
+    func testCertificateRequestWithoutSignatureAlgorithmsIsRejected() throws {
+        var stateMachine = try HandshakeStateMachine(configuration: self.validConfigurationNoClientAuth)
+        var parser = HandshakeMessageParser()
+
+        // client hello
+        var initialResult = try stateMachine.startHandshake()
+        parser.appendBytes(&initialResult.handshakeBytesToSend!)
+        guard let message = try parser.parseHandshakeMessage(), case .clientHello = message.message else {
+            XCTFail()
+            return
+        }
+
+        // server hello
+        var networkBuffer = stub_serverHelloBuffer
+        stateMachine.receivedNetworkData(&networkBuffer)
+        _ = try stateMachine.processHandshake()
+
+        // encrypted extensions
+        networkBuffer = makeEncryptedExtensionsBuffer()
+        stateMachine.receivedNetworkData(&networkBuffer)
+        XCTAssertNil(try stateMachine.processHandshake())
+
+        // certificate request carrying only an extension that is not signature_algorithms
+        let request = CertificateRequest(certificateRequestContext: ByteBuffer(),
+                                         extensions: [.unknownExtension(ExtensionType(rawValue: 0xFFFF), ByteBuffer())])
+        networkBuffer = ByteBuffer()
+        TLSMessageSerializer().writeHandshakeMessage(.certificateRequest(request), into: &networkBuffer)
+        stateMachine.receivedNetworkData(&networkBuffer)
+        XCTAssertThrowsError(try stateMachine.processHandshake()) { error in
+            XCTAssertEqual(error as? TLSError, .handshakeInvalidMessage)
+        }
+    }
+
     func testReadNetworkDataSadPathInvalidSignatureAlgorithm() throws {
         var stateMachine = try HandshakeStateMachine(configuration: self.validConfigurationNoClientAuth)
         var parser = HandshakeMessageParser()
